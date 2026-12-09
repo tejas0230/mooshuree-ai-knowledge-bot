@@ -1,6 +1,8 @@
 import app from "./app";
 import { env } from "./config/env";
 import { closeAll, connectAll } from "./db";
+import { closeEmployeeSyncQueue } from "./queues/employee-sync.queue";
+import { closeKnowledgeQueue } from "./queues/knowledge.queue";
 import { logger } from "./utils/logger";
 
 process.on("unhandledRejection", (reason) => {
@@ -22,6 +24,8 @@ async function main() {
   const shutdown = (signal: string) => {
     logger.info(`${signal} received, shutting down...`);
     server.close(async () => {
+      await closeKnowledgeQueue();
+      await closeEmployeeSyncQueue();
       await closeAll();
       logger.info("Shutdown complete");
       process.exit(0);

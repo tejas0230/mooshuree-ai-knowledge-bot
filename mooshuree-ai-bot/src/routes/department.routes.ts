@@ -10,6 +10,7 @@ import {
   listDepartmentKnowledge,
   uploadKnowledgeDocument,
 } from "../controllers/knowledge.controller";
+import { uploadKnowledgePdf } from "../middlewares/upload.middleware";
 
 const router = Router();
 
@@ -21,6 +22,6 @@ router.put("/:id/prompt", updateDepartmentPrompt);
 // Department-scoped knowledge
 router.get("/:id/knowledge", listDepartmentKnowledge);
 router.post("/:id/knowledge", createKnowledgeDocument);
-router.post("/:id/knowledge/upload", uploadKnowledgeDocument);
+router.post("/:id/knowledge/upload", uploadKnowledgePdf, uploadKnowledgeDocument);
 
 export default router;

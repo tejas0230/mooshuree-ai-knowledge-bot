@@ -22,3 +22,18 @@ export class NotFoundError extends HttpError {
     super(404, message);
   }
 }
+
+export class UnauthorizedError extends HttpError {
+  constructor(message = "Unauthorized") {
+    super(401, message);
+  }
+}
+
+// A document that can never be processed (no text, unreadable PDF). The worker
+// fails it immediately instead of retrying.
+export class UnprocessableDocumentError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "UnprocessableDocumentError";
+  }
+}

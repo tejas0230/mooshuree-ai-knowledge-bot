@@ -9,6 +9,9 @@ dist/
 .env.*
 !.env.example
 
+# Uploaded files
+uploads/
+
 # Logs
 *.log
 logs/

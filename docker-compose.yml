@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mooshuree_pass}
       POSTGRES_DB: ${POSTGRES_DB:-mooshuree_db}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,15 +22,16 @@ services:
     container_name: mooshuree_qdrant
     restart: unless-stopped
     ports:
-      - "${QDRANT_HTTP_PORT:-6333}:6333"   # REST API
-      - "${QDRANT_GRPC_PORT:-6334}:6334"   # gRPC
+      - "127.0.0.1:${QDRANT_HTTP_PORT:-6333}:6333"   # REST API
+      - "127.0.0.1:${QDRANT_GRPC_PORT:-6334}:6334"   # gRPC
     volumes:
       - qdrant_data:/qdrant/storage
     environment:
       QDRANT__SERVICE__HTTP_PORT: 6333
       QDRANT__SERVICE__GRPC_PORT: 6334
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:6333/healthz || exit 1"]
+      # The image has no curl/wget, so probe the port with bash's /dev/tcp.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /healthz HTTP/1.0\\r\\n\\r\\n\" >&3 && head -n1 <&3 | grep -q 200'"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -45,7 +46,7 @@ services:
       --maxmemory ${REDIS_MAXMEMORY:-512mb}
       --maxmemory-policy noeviction
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -54,7 +55,69 @@ services:
       timeout: 5s
       retries: 5
 
+  # Applies the schema (drizzle-kit push) and seeds the default departments (idempotent), then exits.
+  # api and worker wait for it.
+  migrate:
+    build:
+      context: ./mooshuree-ai-bot
+      target: migrate
+    env_file: ./mooshuree-ai-bot/.env   # config/env.ts requires JWT_SECRET etc. even for the loader
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis_pass}@redis:6379
+      QDRANT_URL: http://qdrant:6333
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mooshuree}:${POSTGRES_PASSWORD:-mooshuree_pass}@postgres:5432/${POSTGRES_DB:-mooshuree_db}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: ./mooshuree-ai-bot
+      target: runtime
+    image: mooshuree-ai-bot
+    container_name: mooshuree_api
+    restart: unless-stopped
+    command: npm run start
+    env_file: ./mooshuree-ai-bot/.env
+    environment: &app_env
+      # Inside the compose network the services are reached by name, not localhost.
+      PORT: 5000
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mooshuree}:${POSTGRES_PASSWORD:-mooshuree_pass}@postgres:5432/${POSTGRES_DB:-mooshuree_db}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis_pass}@redis:6379
+      QDRANT_URL: http://qdrant:6333
+      UPLOAD_DIR: /app/uploads
+    ports:
+      - "${API_PORT:-5000}:5000"
+    volumes:
+      - uploads_data:/app/uploads   # shared with the worker
+    depends_on: &app_deps
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+
+  worker:
+    image: mooshuree-ai-bot
+    container_name: mooshuree_worker
+    restart: unless-stopped
+    command: npm run start:worker
+    env_file: ./mooshuree-ai-bot/.env
+    environment: *app_env
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      <<: *app_deps
+      api:
+        condition: service_started
+
 volumes:
+  uploads_data:
   postgres_data:
   qdrant_data:
   redis_data:
